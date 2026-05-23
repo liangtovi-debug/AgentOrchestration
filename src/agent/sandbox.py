@@ -14,6 +14,10 @@ class ResourceLimits:
         self.disk_mb = disk_mb
 
 
+class ResourceLimitError(ValueError):
+    """Raised when requested resource limits cannot be safely enforced."""
+
+
 class AgentSandbox:
     def __init__(self, base_path: Optional[str] = None):
         self.base_path = Path(base_path or tempfile.mkdtemp(prefix="ao_sandbox_"))
@@ -37,6 +41,16 @@ class AgentSandbox:
         return self._sandboxes.get(agent_id)
 
     def apply_limits(self, agent_id: str, limits: ResourceLimits) -> None:
+        if limits.disk_mb < 0:
+            raise ResourceLimitError("disk_mb must be non-negative")
+
+        # This sandbox does not implement portable directory-level disk quotas.
+        # Reject non-zero requests instead of silently ignoring them.
+        if limits.disk_mb > 0:
+            raise ResourceLimitError(
+                "disk_mb is not supported by AgentSandbox; use disk_mb=0 or remove the option"
+            )
+
         try:
             resource.setrlimit(resource.RLIMIT_CPU, (limits.cpu_time, limits.cpu_time))
             mem_bytes = limits.memory_mb * 1024 * 1024
