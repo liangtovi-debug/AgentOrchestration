@@ -7,7 +7,38 @@ from src.common.config import Config
 from src.common.logging import configure_logging
 
 
-def cli():
+def handle_init(args):
+    print(f"Initializing project: {args.name}")
+    return 0
+
+
+def deploy_agent(manifest):
+    # Placeholder for real deploy integration.
+    if manifest == "fail":
+        raise RuntimeError("failed to contact orchestrator")
+    print(f"Deploying agent from manifest: {manifest}")
+    return 0
+
+
+def handle_deploy(args):
+    try:
+        return deploy_agent(args.manifest)
+    except Exception as err:
+        print(f"Deploy failed: {err}", file=sys.stderr)
+        return 1
+
+
+def handle_status(_args):
+    print("Checking agent status...")
+    return 0
+
+
+def handle_logs(args):
+    print(f"Fetching logs for agent: {args.agent_id}")
+    return 0
+
+
+def cli(argv=None):
     parser = argparse.ArgumentParser(description="Agent Orchestrator CLI")
     parser.add_argument("--config", "-c", help="Path to config file")
     parser.add_argument("--verbose", "-v", action="store_true", help="Enable verbose output")
@@ -27,28 +58,29 @@ def cli():
     logs_parser.add_argument("agent_id", help="Agent ID")
     logs_parser.add_argument("--tail", "-t", type=int, default=50, help="Number of lines")
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.verbose:
         configure_logging("DEBUG")
     else:
         configure_logging("INFO")
 
-    if args.command == "init":
-        print(f"Initializing project: {args.name}")
-    elif args.command == "deploy":
-        print(f"Deploying agent from manifest: {args.manifest}")
-    elif args.command == "status":
-        print("Checking agent status...")
-    elif args.command == "logs":
-        print(f"Fetching logs for agent: {args.agent_id}")
-    else:
+    handlers = {
+        "init": handle_init,
+        "deploy": handle_deploy,
+        "status": handle_status,
+        "logs": handle_logs,
+    }
+
+    if args.command not in handlers:
         parser.print_help()
-        sys.exit(1)
+        return 1
+
+    return handlers[args.command](args)
 
 
 if __name__ == "__main__":
-    cli()
+    raise SystemExit(cli())
 
 # 2019-01-03T18:44:00 update
 
