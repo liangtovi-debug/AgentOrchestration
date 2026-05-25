@@ -35,13 +35,15 @@ class TaskScheduler:
         self._queues: Dict[str, PriorityQueue] = {}
         self._scheduled: Dict[str, float] = {}
         self._in_flight: Dict[str, Dict] = {}
+        self._compensation_attempts: Dict[str, tuple[int, int, str]] = {}
+        self._audit_events = []
         self._max_retries = 3
 
     def enqueue(self, task: Dict, queue: str = "default", priority: int = 0) -> str:
-        task_id = str(uuid4())
+        task_id = task.get("id") or str(uuid4())
         task["id"] = task_id
         task["enqueued_at"] = time.time()
-        task["retries"] = 0
+        task["retries"] = task.get("retries", 0)
 
         if queue not in self._queues:
             self._queues[queue] = PriorityQueue()
@@ -75,11 +77,49 @@ class TaskScheduler:
     def fail(self, task_id: str, queue: str = "default") -> bool:
         task = self._in_flight.pop(task_id, None)
         if task:
+            attempt = int(task.get("attempt", 0))
+            revision = int(task.get("revision", 0))
+            lifecycle = str(task.get("lifecycle", "active"))
+            transition = (attempt, revision, lifecycle)
+            previous = self._compensation_attempts.get(task_id)
+            if lifecycle in {"completed", "cancelled", "deleted"}:
+                self._audit_events.append(
+                    {
+                        "task_id": task_id,
+                        "event": "compensation_rejected",
+                        "reason": "terminal_lifecycle",
+                        "transition": transition,
+                    }
+                )
+                return False
+            if previous and transition <= previous:
+                self._audit_events.append(
+                    {
+                        "task_id": task_id,
+                        "event": "compensation_rejected",
+                        "reason": "stale_or_duplicate_transition",
+                        "transition": transition,
+                        "previous": previous,
+                    }
+                )
+                return False
+            self._compensation_attempts[task_id] = transition
             task["retries"] += 1
             if task["retries"] < self._max_retries:
                 self.enqueue(task, queue, priority=task.get("priority", 0))
+                self._audit_events.append(
+                    {
+                        "task_id": task_id,
+                        "event": "compensation_scheduled",
+                        "transition": transition,
+                        "retries": task["retries"],
+                    }
+                )
                 return True
         return False
+
+    def get_audit_events(self):
+        return list(self._audit_events)
 
 # 2019-04-25T08:37:12 update
 

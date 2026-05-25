@@ -36,6 +36,42 @@ class TestTaskScheduler:
         task = asyncio.run(self.scheduler.dequeue())
         assert self.scheduler.fail(task["id"])
 
+    def test_fail_rejects_duplicate_transition(self):
+        import asyncio
+        task_id = self.scheduler.enqueue(
+            {"type": "test", "attempt": 1, "revision": 2, "lifecycle": "running"}
+        )
+        task = asyncio.run(self.scheduler.dequeue())
+        assert task["id"] == task_id
+        assert self.scheduler.fail(task["id"])
+
+        retry_task = asyncio.run(self.scheduler.dequeue())
+        self.scheduler._in_flight[retry_task["id"]] = retry_task
+        assert not self.scheduler.fail(retry_task["id"])
+
+        events = self.scheduler.get_audit_events()
+        assert any(e["event"] == "compensation_scheduled" for e in events)
+        assert any(
+            e["event"] == "compensation_rejected"
+            and e["reason"] == "stale_or_duplicate_transition"
+            for e in events
+        )
+
+    def test_fail_rejects_terminal_lifecycle(self):
+        import asyncio
+        self.scheduler.enqueue(
+            {"type": "test", "attempt": 1, "revision": 1, "lifecycle": "deleted"}
+        )
+        task = asyncio.run(self.scheduler.dequeue())
+        assert not self.scheduler.fail(task["id"])
+
+        events = self.scheduler.get_audit_events()
+        assert any(
+            e["event"] == "compensation_rejected"
+            and e["reason"] == "terminal_lifecycle"
+            for e in events
+        )
+
 # 2019-01-09T19:07:03 update
 
 # 2019-02-18T12:30:02 update
